@@ -1,19 +1,39 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.models.entities import PayoutStatus, PayoutType, SaleStatus
 
 
 class CreateSaleRequest(BaseModel):
-    user_id: str
-    brand: str
-    earning: float = Field(gt=0)
+    user_id: str = Field(examples=["USR001"])
+    brand: str = Field(examples=["brand_1"])
+    earning: float = Field(gt=0, examples=[500])
+
+
+class BulkCreateSalesRequest(BaseModel):
+    sales: List[CreateSaleRequest] = Field(
+        min_length=1,
+        examples=[
+            [
+                {"user_id": "USR001", "brand": "brand_1", "earning": 500},
+                {"user_id": "USR001", "brand": "brand_2", "earning": 800},
+                {"user_id": "USR001", "brand": "brand_3", "earning": 1200},
+            ]
+        ],
+    )
 
 
 class ReconcileSaleRequest(BaseModel):
-    status: SaleStatus
+    status: SaleStatus = Field(examples=["approved"])
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, value):
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
 
 class WithdrawRequest(BaseModel):

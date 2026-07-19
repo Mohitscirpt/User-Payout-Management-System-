@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 from src.exceptions import NotFoundError, PayoutSystemError, ValidationError, WithdrawalCooldownError
 from src.models.schemas import (
     AdvancePayoutJobResponse,
+    BulkCreateSalesRequest,
     CreateSaleRequest,
     FinalPayoutResponse,
     PayoutRecoveryResponse,
@@ -17,6 +18,7 @@ from src.models.schemas import (
     WithdrawRequest,
     WithdrawalResponse,
 )
+from src.models.entities import SaleStatus
 from src.repository.database import Database
 from src.services.advance_payout_service import AdvancePayoutService
 from src.services.payout_recovery_service import PayoutRecoveryService
@@ -25,7 +27,14 @@ from src.services.withdrawal_service import WithdrawalService
 
 app = FastAPI(
     title="User Payout Management System",
-    description="Affiliate sales payout system with advance payouts, reconciliation, and recovery.",
+    description=(
+        "Affiliate sales payout system with advance payouts, reconciliation, and recovery.\n\n"
+        "**Important for manual testing:**\n"
+        "1. Create sales ONE BY ONE or use `POST /sales/bulk` for multiple sales.\n"
+        "2. Use `sale_id` from create response (NOT user_id) in reconcile/get sale APIs.\n"
+        "3. Status must be lowercase: `pending`, `approved`, `rejected` (Approved also works).\n"
+        "4. Follow order: create sales -> advance payout -> reconcile each sale -> final payout."
+    ),
     version="1.0.0",
 )
 
@@ -76,8 +85,19 @@ def health_check() -> dict:
 
 @app.post("/sales", response_model=SaleResponse, status_code=201)
 def create_sale(request: CreateSaleRequest) -> SaleResponse:
+    """Create ONE pending sale. Call this 3 times for 3 sales, or use POST /sales/bulk."""
     sale = db.create_sale(request.user_id, request.brand, request.earning)
     return _sale_to_response(sale)
+
+
+@app.post("/sales/bulk", response_model=List[SaleResponse], status_code=201)
+def create_sales_bulk(request: BulkCreateSalesRequest) -> List[SaleResponse]:
+    """Create multiple pending sales in one request."""
+    created = []
+    for sale_request in request.sales:
+        sale = db.create_sale(sale_request.user_id, sale_request.brand, sale_request.earning)
+        created.append(_sale_to_response(sale))
+    return created
 
 
 @app.get("/sales", response_model=List[SaleResponse])
@@ -87,6 +107,7 @@ def list_sales(user_id: str | None = None) -> List[SaleResponse]:
 
 @app.get("/sales/{sale_id}", response_model=SaleResponse)
 def get_sale(sale_id: str) -> SaleResponse:
+    """Use sale_id from POST /sales response (example: sale_a1b2c3). Do NOT use user_id here."""
     sale = db.get_sale(sale_id)
     if not sale:
         raise HTTPException(status_code=404, detail=f"Sale {sale_id} not found")
@@ -109,6 +130,7 @@ def run_advance_payout_job(user_id: str | None = None) -> AdvancePayoutJobRespon
 
 @app.patch("/sales/{sale_id}/reconcile", response_model=SaleResponse)
 def reconcile_sale(sale_id: str, request: ReconcileSaleRequest) -> SaleResponse:
+    """Reconcile ONE sale at a time. sale_id is required (not user_id)."""
     try:
         sale = reconciliation_service.reconcile_sale(sale_id, request.status)
     except PayoutSystemError as error:
@@ -176,3 +198,4 @@ def recover_failed_payout(payout_id: str) -> PayoutRecoveryResponse:
         payout=_payout_to_response(payout),
         restored_balance=user.withdrawable_balance,
     )
+
